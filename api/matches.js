@@ -49,6 +49,27 @@ async function fetchHtml(path) {
   return res.data || '';
 }
 
+function detectCurrentWeek(html) {
+  const $ = cheerio.load(html || '');
+
+  // Cek opsi dropdown/select pekan yang terpilih (selected)
+  const selectedOpt = $('select option[selected]').first();
+  if (selectedOpt.length) {
+    const num = parseInt(cleanText(selectedOpt.text()).replace(/\D/g, ''), 10);
+    if (num >= 1 && num <= 38) return num;
+  }
+
+  // Cek teks heading / tombol aktif seperti "Pekan 14" atau "Week 14"
+  const bodyText = cleanText($('body').text());
+  const weekMatch = bodyText.match(/\b(?:pekan|week|matchweek)\s*(\d{1,2})\b/i);
+  if (weekMatch) {
+    const num = parseInt(weekMatch[1], 10);
+    if (num >= 1 && num <= 38) return num;
+  }
+
+  return null;
+}
+
 function findMatchCard($, el) {
   let card = $(el);
   for (let i = 0; i < 6; i++) {
@@ -77,7 +98,6 @@ function extractScoresFromCard($, card, cardText, href, dateStr, todayIso) {
   const isPastDate = Boolean(dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) && dateStr < todayIso);
   const isFutureDate = Boolean(dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) && dateStr > todayIso);
 
-  // Jika tanggal pertandingan di masa depan dan tidak LIVE, pasti upcoming
   if (isFutureDate && !isLive) {
     return {
       status: 'upcoming',
@@ -87,7 +107,6 @@ function extractScoresFromCard($, card, cardText, href, dateStr, todayIso) {
     };
   }
 
-  // Bersihkan tanggal dan jam kick-off sebelum mencari angka skor
   const sanitizedText = cardText
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
     .replace(/\b\d{1,2}:\d{2}\b/g, ' ');
@@ -95,14 +114,12 @@ function extractScoresFromCard($, card, cardText, href, dateStr, todayIso) {
   let homeScore = null;
   let awayScore = null;
 
-  // Cara 1: Skor tergabung dalam satu teks (contoh: "1 - 0" atau "2 : 2")
   const combinedMatch = sanitizedText.match(/\b(\d{1,2})\s*[-:]\s*(\d{1,2})\b/);
   if (combinedMatch) {
     homeScore = parseInt(combinedMatch[1], 10);
     awayScore = parseInt(combinedMatch[2], 10);
   }
 
-  // Cara 2: Skor berada di dua elemen HTML terpisah (contoh: <span>1</span> dan <span>0</span>)
   if (homeScore === null || awayScore === null) {
     const standaloneNums = [];
     card.find('span, div, p, strong, b, td, h3, h4, h5').each((_, node) => {
@@ -233,17 +250,60 @@ module.exports = async (req, res) => {
       });
     }
 
-    const [res10, res11] = await Promise.allSettled([
-      fetchHtml(`/fixtures/index/${COMPETITION}/10/0`),
-      fetchHtml(`/fixtures/index/${COMPETITION}/11/0`)
-    ]);
+    // 1. Ambil halaman default jadwal untuk mendeteksi pekan aktif otomatis
+    const defaultHtml = await fetchHtml(`/fixtures/index/${COMPETITION}`);
+    const currentWeek = detectCurrentWeek(defaultHtml);
+    const defaultMatches = parseFixturesHtml(defaultHtml, currentWeek, todayIso);
 
-    const matches10 =
-      res10.status === 'fulfilled' ? parseFixturesHtml(res10.value, 10, todayIso) : [];
-    const matches11 =
-      res11.status === 'fulfilled' ? parseFixturesHtml(res11.value, 11, todayIso) : [];
+    const merged = [];
+    const seenIds = new Set();
 
-    const merged = [...matches10, ...matches11];
+    const addUniqueMatches = (list) => {
+      for (const m of list) {
+        if (!seenIds.has(m.id)) {
+          seenIds.add(m.id);
+          merged.push(m);
+        }
+      }
+    };
+
+    // 2. Jika pekan aktif terdeteksi, ambil 1 pekan sebelumnya & 1 pekan berikutnya secara paralel
+    if (currentWeek) {
+      const tasks = [];
+
+      if (currentWeek > 1) {
+        const prevWeek = currentWeek - 1;
+        tasks.push(
+          fetchHtml(`/fixtures/index/${COMPETITION}/${prevWeek}/0`).then((html) =>
+            parseFixturesHtml(html, prevWeek, todayIso)
+          )
+        );
+      } else {
+        tasks.push(Promise.resolve([]));
+      }
+
+      tasks.push(Promise.resolve(defaultMatches));
+
+      if (currentWeek < 34) {
+        const nextWeek = currentWeek + 1;
+        tasks.push(
+          fetchHtml(`/fixtures/index/${COMPETITION}/${nextWeek}/0`).then((html) =>
+            parseFixturesHtml(html, nextWeek, todayIso)
+          )
+        );
+      } else {
+        tasks.push(Promise.resolve([]));
+      }
+
+      const [prevRes, currRes, nextRes] = await Promise.allSettled(tasks);
+
+      if (prevRes.status === 'fulfilled') addUniqueMatches(prevRes.value);
+      if (currRes.status === 'fulfilled') addUniqueMatches(currRes.value);
+      if (nextRes.status === 'fulfilled') addUniqueMatches(nextRes.value);
+    } else {
+      addUniqueMatches(defaultMatches);
+    }
+
     const filtered = status
       ? merged.filter((m) => m.status === String(status).toLowerCase())
       : merged;
@@ -252,7 +312,7 @@ module.exports = async (req, res) => {
       success: true,
       source: 'ileague.id',
       competition: COMPETITION,
-      week: 11,
+      week: currentWeek,
       updated_at: new Date().toISOString(),
       total: filtered.length,
       data: filtered
