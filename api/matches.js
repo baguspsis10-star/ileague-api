@@ -1,4 +1,4 @@
-const { LEAGUE_ID, fetchLeagueData } = require('../lib/httpClient');
+const { LEAGUE_ID, fetchLeagueData, fetchMatchDetailData } = require('../lib/httpClient');
 const {
   handleCors,
   normalizeUrl,
@@ -119,6 +119,33 @@ module.exports = async (req, res) => {
         detail_url: normalizeUrl(m.pageUrl)
       };
     });
+
+    // Sinkronkan skor & live_time langsung dari detail pertandingan untuk laga yang sedang live
+    const liveMatches = mapped.filter((m) => m.status === 'live');
+    if (liveMatches.length > 0 && liveMatches.length <= 6) {
+      await Promise.allSettled(
+        liveMatches.map(async (m) => {
+          try {
+            const detail = await fetchMatchDetailData(m.id, m.detail_url);
+            const header = detail?.header || {};
+            const statusObj = header?.status || {};
+
+            if (header?.teams?.[0]?.score !== undefined) {
+              m.home.score = header.teams[0].score;
+            }
+            if (header?.teams?.[1]?.score !== undefined) {
+              m.away.score = header.teams[1].score;
+            }
+            const freshTime = cleanLiveTime(statusObj?.liveTime?.short);
+            if (freshTime) m.live_time = freshTime;
+
+            if (statusObj.finished) m.status = 'finished';
+          } catch (_) {
+            // Jika detail gagal, biarkan pakai data dari daftar liga
+          }
+        })
+      );
+    }
 
     let filtered = mapped;
 
