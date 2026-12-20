@@ -54,7 +54,7 @@ function parseSideLineup(sideData) {
 module.exports = async (req, res) => {
   if (handleCors(req, res)) return;
 
-  const { id, url } = req.query || {};
+  const { id, url, debug } = req.query || {};
   const matchId = extractMatchId(id || url);
 
   if (!matchId) {
@@ -70,6 +70,16 @@ module.exports = async (req, res) => {
     const header = data.header || {};
     const content = data.content || {};
     const infoBox = content?.matchFacts?.infoBox || {};
+
+    if (debug === '1') {
+      return res.status(200).json({
+        success: true,
+        top_level_keys: Object.keys(data || {}),
+        content_keys: Object.keys(content || {}),
+        stats_keys: content?.stats ? Object.keys(content.stats) : null,
+        stats_sample: content?.stats || null
+      });
+    }
 
     const homeTeam = general.homeTeam || header?.teams?.[0] || {};
     const awayTeam = general.awayTeam || header?.teams?.[1] || {};
@@ -108,7 +118,12 @@ module.exports = async (req, res) => {
       });
 
     const statistics = [];
-    const statPeriods = content?.stats?.Periods?.All?.stats || [];
+    const statPeriods =
+      content?.stats?.Periods?.All?.stats ||
+      content?.stats?.all?.stats ||
+      content?.stats?.Periods?.FirstHalf?.stats ||
+      [];
+
     for (const group of statPeriods) {
       for (const s of group.stats || []) {
         if (!s.title || !Array.isArray(s.stats)) continue;
