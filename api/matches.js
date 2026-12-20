@@ -8,6 +8,7 @@ const {
 
 function extractAllMatches(data) {
   if (!data || typeof data !== 'object') return [];
+
   const candidates = [
     data?.fixtures?.allMatches,
     data?.fixtures?.data?.allMatches,
@@ -17,9 +18,16 @@ function extractAllMatches(data) {
     data?.overview?.fixtures?.allMatches,
     data?.allMatches
   ];
+
   for (const list of candidates) {
     if (Array.isArray(list) && list.length > 0) return list;
   }
+
+  // Jika data fixtures berupa array langsung
+  if (Array.isArray(data?.fixtures) && data.fixtures.length > 0) {
+    return data.fixtures;
+  }
+
   return [];
 }
 
@@ -50,11 +58,9 @@ module.exports = async (req, res) => {
   try {
     const { week, status, debug } = req.query || {};
 
-    // 1. Ambil dari tab fixtures dulu (paling lengkap untuk semua pekan)
     let leagueData = await fetchLeagueData(LEAGUE_ID, 'fixtures');
     let allMatches = extractAllMatches(leagueData);
 
-    // 2. Jika masih kosong, coba dari tab overview
     if (allMatches.length === 0) {
       leagueData = await fetchLeagueData(LEAGUE_ID, 'overview');
       allMatches = extractAllMatches(leagueData);
@@ -64,8 +70,14 @@ module.exports = async (req, res) => {
       return res.status(200).json({
         success: true,
         top_level_keys: Object.keys(leagueData || {}),
-        fixtures_keys: Object.keys(leagueData?.fixtures || {}),
-        matches_keys: Object.keys(leagueData?.matches || {}),
+        fixtures_keys:
+          leagueData?.fixtures && typeof leagueData.fixtures === 'object'
+            ? Object.keys(leagueData.fixtures)
+            : [],
+        matches_keys:
+          leagueData?.matches && typeof leagueData.matches === 'object'
+            ? Object.keys(leagueData.matches)
+            : [],
         total_found: allMatches.length,
         sample_match: allMatches[0] || null
       });

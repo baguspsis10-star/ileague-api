@@ -59,7 +59,7 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const data = await fetchMatchDetailData(matchId);
+    const data = await fetchMatchDetailData(matchId, url || null);
     const general = data.general || {};
     const header = data.header || {};
     const content = data.content || {};
@@ -67,9 +67,10 @@ module.exports = async (req, res) => {
 
     const homeTeam = general.homeTeam || header?.teams?.[0] || {};
     const awayTeam = general.awayTeam || header?.teams?.[1] || {};
-    const { date, time } = formatJakartaDateTime(general.matchTimeUTCDate || header?.status?.utcTime);
+    const { date, time } = formatJakartaDateTime(
+      general.matchTimeUTCDate || header?.status?.utcTime
+    );
 
-    // 1. Linimasa / Events
     const rawEvents = content?.matchFacts?.events?.events || [];
     const events = rawEvents
       .filter((ev) => !['half', 'addedtime'].includes(String(ev.type || '').toLowerCase()))
@@ -92,7 +93,6 @@ module.exports = async (req, res) => {
         };
       });
 
-    // 2. Statistik
     const statistics = [];
     const statPeriods = content?.stats?.Periods?.All?.stats || [];
     for (const group of statPeriods) {
@@ -106,7 +106,6 @@ module.exports = async (req, res) => {
       }
     }
 
-    // 3. Lineups
     const lineupObj = content?.lineup || {};
     const lineups =
       lineupObj.homeTeam || lineupObj.awayTeam
