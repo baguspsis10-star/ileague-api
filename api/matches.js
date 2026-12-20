@@ -6,8 +6,25 @@ const {
   formatJakartaDateTime
 } = require('../lib/helpers');
 
+function extractAllMatches(data) {
+  if (!data || typeof data !== 'object') return [];
+  const candidates = [
+    data?.fixtures?.allMatches,
+    data?.fixtures?.data?.allMatches,
+    data?.matches?.allMatches,
+    data?.matches?.data?.allMatches,
+    data?.overview?.matches?.allMatches,
+    data?.overview?.fixtures?.allMatches,
+    data?.allMatches
+  ];
+  for (const list of candidates) {
+    if (Array.isArray(list) && list.length > 0) return list;
+  }
+  return [];
+}
+
 function mapMatchStatus(statusObj = {}) {
-  if (statusObj.ongoing || statusObj.started && !statusObj.finished) return 'live';
+  if (statusObj.ongoing || (statusObj.started && !statusObj.finished)) return 'live';
   if (statusObj.finished) return 'finished';
   return 'upcoming';
 }
@@ -31,20 +48,40 @@ module.exports = async (req, res) => {
   if (handleCors(req, res)) return;
 
   try {
-    const { week, status } = req.query || {};
-    const leagueData = await fetchLeagueData(LEAGUE_ID);
-    const allMatches = leagueData?.matches?.allMatches || [];
+    const { week, status, debug } = req.query || {};
+
+    // 1. Ambil dari tab fixtures dulu (paling lengkap untuk semua pekan)
+    let leagueData = await fetchLeagueData(LEAGUE_ID, 'fixtures');
+    let allMatches = extractAllMatches(leagueData);
+
+    // 2. Jika masih kosong, coba dari tab overview
+    if (allMatches.length === 0) {
+      leagueData = await fetchLeagueData(LEAGUE_ID, 'overview');
+      allMatches = extractAllMatches(leagueData);
+    }
+
+    if (debug === '1') {
+      return res.status(200).json({
+        success: true,
+        top_level_keys: Object.keys(leagueData || {}),
+        fixtures_keys: Object.keys(leagueData?.fixtures || {}),
+        matches_keys: Object.keys(leagueData?.matches || {}),
+        total_found: allMatches.length,
+        sample_match: allMatches[0] || null
+      });
+    }
 
     const mapped = allMatches.map((m) => {
       const utcTime = m?.status?.utcTime || null;
       const { date, time } = formatJakartaDateTime(utcTime);
       const matchStatus = mapMatchStatus(m.status);
       const { homeScore, awayScore } = parseScore(m);
-      const roundNum = m.round ? parseInt(m.round, 10) : null;
+      const roundVal = m.round ?? m.roundName ?? null;
+      const roundNum = roundVal !== null ? parseInt(roundVal, 10) : NaN;
 
       return {
         id: String(m.id),
-        week: Number.isNaN(roundNum) ? m.roundName || null : roundNum,
+        week: Number.isNaN(roundNum) ? roundVal : roundNum,
         date,
         time,
         status: matchStatus,
