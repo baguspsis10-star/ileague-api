@@ -19,6 +19,12 @@ function mapEventType(ev) {
   return type ? type.toUpperCase() : 'EVENT';
 }
 
+function cleanLiveTime(raw) {
+  if (!raw) return null;
+  const cleaned = String(raw).replace(/'+/g, '').trim();
+  return cleaned || null;
+}
+
 function parseSideLineup(sideData) {
   if (!sideData) return { formation: '', starting: [], substitutes: [] };
 
@@ -70,6 +76,14 @@ module.exports = async (req, res) => {
     const { date, time } = formatJakartaDateTime(
       general.matchTimeUTCDate || header?.status?.utcTime
     );
+
+    const statusObj = header?.status || {};
+    const matchStatus =
+      statusObj.ongoing || (statusObj.started && !statusObj.finished)
+        ? 'live'
+        : statusObj.finished
+        ? 'finished'
+        : 'upcoming';
 
     const rawEvents = content?.matchFacts?.events?.events || [];
     const events = rawEvents
@@ -123,6 +137,8 @@ module.exports = async (req, res) => {
         id: String(matchId),
         date,
         kickoff: time ? `${time} WIB` : null,
+        status: matchStatus,
+        live_time: cleanLiveTime(statusObj?.liveTime?.short),
         venue: infoBox?.Stadium?.name || null,
         referee: infoBox?.Referee?.text || null,
         attendance: infoBox?.Attendance ? String(infoBox.Attendance) : null,

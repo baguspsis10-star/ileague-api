@@ -52,6 +52,12 @@ function parseScore(match) {
   return { homeScore: null, awayScore: null };
 }
 
+function cleanLiveTime(raw) {
+  if (!raw) return null;
+  const cleaned = String(raw).replace(/'+/g, '').trim();
+  return cleaned || null;
+}
+
 module.exports = async (req, res) => {
   if (handleCors(req, res)) return;
 
@@ -97,7 +103,7 @@ module.exports = async (req, res) => {
         date,
         time,
         status: matchStatus,
-        live_time: m?.status?.liveTime?.short || null,
+        live_time: cleanLiveTime(m?.status?.liveTime?.short),
         home: {
           id: m?.home?.id ? String(m.home.id) : null,
           name: m?.home?.name || m?.home?.shortName || '',
